@@ -1,4 +1,4 @@
-FROM ruby:3.2
+FROM ruby:3.4.9
 MAINTAINER Venafi DevOps Integrations <opensource@venafi.com>
 
 # aruba 3 no longer depends on the cucumber gem, so it would leave the image without the cucumber command;
