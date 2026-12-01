@@ -1,6 +1,6 @@
 ## Unreleased
 
-## 5.15.0 (November 30th, 2026)
+## 5.15.0 (December 1st, 2026)
 - Build with Go 1.27.4 (`go 1.27.4` in `go.mod`), which fixes GO-2026-6859 in `net/http`, reachable from the NGTS connector. Modules that use VCert v5.15.0 need Go 1.27.4 or later.
 - Cloud provider and cloud keystore management for CyberArk Certificate Manager, SaaS and Palo Alto Networks Next-Gen Trust Security (NGTS):
   - `vcert cloudprovider create|get|list|update|delete|validate` for AWS, Azure and GCP cloud providers, and `vcert cloudkeystore create|get|list|update|delete|machine-identities` for ACM, Azure Key Vault and Google Certificate Manager keystores, including their discovery settings (schedule, expired and revoked certificates). `--discovery-schedule ""` removes the schedule.
