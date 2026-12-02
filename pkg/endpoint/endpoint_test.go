@@ -306,6 +306,58 @@ func TestED25519KeyValidateRequest(t *testing.T) {
 	}
 }
 
+// newED25519CSROnlyRequest returns a request that carries only a real Ed25519 CSR, as cert-manager sends it
+func newED25519CSROnlyRequest(t *testing.T) *certificate.Request {
+	t.Helper()
+	req := &certificate.Request{Subject: testSubject, KeyType: certificate.KeyTypeED25519, KeyCurve: certificate.EllipticCurveED25519}
+	if err := req.GeneratePrivateKey(); err != nil {
+		t.Fatal(err)
+	}
+	if err := req.GenerateCSR(); err != nil {
+		t.Fatal(err)
+	}
+	csrOnly := &certificate.Request{}
+	if err := csrOnly.SetCSR(req.GetCSR()); err != nil {
+		t.Fatal(err)
+	}
+	return csrOnly
+}
+
+func TestED25519ValidateCertificateRequestAllCurvesPolicy(t *testing.T) {
+	csrOnly := newED25519CSROnlyRequest(t)
+
+	// a policy that says nothing about keys does not restrict the key type
+	if err := mldsaTestPolicy().ValidateCertificateRequest(csrOnly); err != nil {
+		t.Fatalf("Ed25519 CSR should be accepted by a policy with no key restriction: %s", err)
+	}
+
+	// the shape of a CyberArk Certificate Manager, Self-Hosted policy: ECDSA with every supported curve
+	allCurves := mldsaTestPolicy(AllowedKeyConfiguration{KeyType: certificate.KeyTypeECDSA, KeyCurves: certificate.AllSupportedCurves()})
+	if err := allCurves.ValidateCertificateRequest(csrOnly); err != nil {
+		t.Fatalf("Ed25519 CSR should be accepted by a policy allowing all supported curves: %s", err)
+	}
+}
+
+func TestED25519ValidateCertificateRequestRejectedWhenNotAllowed(t *testing.T) {
+	csrOnly := newED25519CSROnlyRequest(t)
+	policies := map[string]*Policy{
+		"ECDSA P-256 only": mldsaTestPolicy(AllowedKeyConfiguration{KeyType: certificate.KeyTypeECDSA, KeyCurves: []certificate.EllipticCurve{certificate.EllipticCurveP256}}),
+		"RSA 2048 only":    mldsaTestPolicy(AllowedKeyConfiguration{KeyType: certificate.KeyTypeRSA, KeySizes: []int{2048}}),
+	}
+	for name, policy := range policies {
+		err := policy.ValidateCertificateRequest(csrOnly)
+		if err == nil {
+			t.Fatalf("%s: Ed25519 CSR should be rejected", name)
+		}
+		if strings.Contains(err.Error(), "invalid key in csr") {
+			t.Fatalf("%s: Ed25519 CSR should be rejected as a key that is not allowed, not as an invalid key: %s", name, err)
+		}
+		if !strings.Contains(err.Error(), "do not match any of the allowed Key Types") {
+			t.Fatalf("%s: expected a key-not-allowed error, got: %s", name, err)
+		}
+	}
+}
+
 func getBaseZoneConfiguration() *ZoneConfiguration {
 	z := ZoneConfiguration{}
 	z.Organization = "Venafi, Inc."
