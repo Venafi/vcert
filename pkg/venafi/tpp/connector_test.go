@@ -63,9 +63,10 @@ func init() {
 		Renegotiation:      tls.RenegotiateFreelyAsClient,
 		InsecureSkipVerify: true}
 
+	// without a TPP the tests that need no server (such as TestGenerateRequest*) still run; the others fail
 	if ctx.TPPurl == "" {
-		fmt.Println("TPP URL cannot be empty. See Makefile")
-		os.Exit(1)
+		fmt.Println("TPP_URL is not set: skipping the TPP login, the tests that need a TPP will fail. See Makefile")
+		return
 	}
 
 	tpp, err := getTestConnector(ctx.TPPurl, ctx.TPPZone)

@@ -17,7 +17,12 @@
 package tpp
 
 import (
+	"bytes"
+	"crypto/ed25519"
+	"crypto/rand"
 	"crypto/x509"
+	"encoding/pem"
+	"errors"
 	"net/http"
 	"strings"
 	"testing"
@@ -261,6 +266,176 @@ func TestGenerateRequestWithLockedKeyConfiguration(t *testing.T) {
 	err := tpp.GenerateRequest(zoneConfig, &req)
 	if err != nil {
 		t.Fatalf("Error expected, request should be update with key type goten from zone")
+	}
+}
+
+// newTestSubjectRequest returns a request with the subject the TestGenerateRequest* tests use, and nothing else set
+func newTestSubjectRequest() certificate.Request {
+	req := certificate.Request{}
+	req.Subject.CommonName = "vcert.test.vfidev.com"
+	req.Subject.Organization = []string{"Venafi, Inc."}
+	req.Subject.OrganizationalUnit = []string{"Automated Tests"}
+	req.Subject.Locality = []string{"Las Vegas"}
+	req.Subject.Province = []string{"Nevada"}
+	req.Subject.Country = []string{"US"}
+	return req
+}
+
+// newED25519Request returns a request for an Ed25519 key with the given CSR origin
+func newED25519Request(csrOrigin certificate.CSrOriginOption) certificate.Request {
+	req := newTestSubjectRequest()
+	req.KeyType = certificate.KeyTypeED25519
+	req.KeyCurve = certificate.EllipticCurveED25519
+	req.CsrOrigin = csrOrigin
+	return req
+}
+
+// assertED25519CSR fails the test unless the request holds a PEM CSR whose public key is Ed25519
+func assertED25519CSR(t *testing.T, req *certificate.Request) {
+	t.Helper()
+	pemBlock, _ := pem.Decode(req.GetCSR())
+	if pemBlock == nil {
+		t.Fatalf("request does not hold a PEM CSR")
+	}
+	csr, err := x509.ParseCertificateRequest(pemBlock.Bytes)
+	if err != nil {
+		t.Fatalf("request CSR does not parse: %s", err)
+	}
+	if _, ok := csr.PublicKey.(ed25519.PublicKey); !ok {
+		t.Fatalf("request CSR public key should be Ed25519, got %T", csr.PublicKey)
+	}
+}
+
+func newED25519CSR(t *testing.T) []byte {
+	t.Helper()
+	key, err := certificate.GenerateED25519PrivateKey()
+	if err != nil {
+		t.Fatalf("failed to generate Ed25519 key: %s", err)
+	}
+	template := x509.CertificateRequest{}
+	template.Subject.CommonName = "vcert.test.vfidev.com"
+	template.Subject.Organization = []string{"Venafi, Inc."}
+	der, err := x509.CreateCertificateRequest(rand.Reader, &template, key)
+	if err != nil {
+		t.Fatalf("failed to create Ed25519 CSR: %s", err)
+	}
+	return pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE REQUEST", Bytes: der})
+}
+
+func TestGenerateRequestED25519LocalCSR(t *testing.T) {
+	tpp := Connector{}
+	zoneConfig := getBaseZoneConfiguration()
+	req := newED25519Request(certificate.LocalGeneratedCSR)
+	err := tpp.GenerateRequest(zoneConfig, &req)
+	if err != nil {
+		t.Fatalf("Ed25519 request with a locally generated key should be accepted: %s", err)
+	}
+	assertED25519CSR(t, &req)
+}
+
+func TestGenerateRequestED25519DefaultOrigin(t *testing.T) {
+	tpp := Connector{}
+	zoneConfig := getBaseZoneConfiguration()
+	// CsrOrigin is left at its default, which is a locally generated key and CSR
+	req := newTestSubjectRequest()
+	req.KeyType = certificate.KeyTypeED25519
+	req.KeyCurve = certificate.EllipticCurveED25519
+	err := tpp.GenerateRequest(zoneConfig, &req)
+	if err != nil {
+		t.Fatalf("Ed25519 request with the default CSR origin should be accepted: %s", err)
+	}
+	assertED25519CSR(t, &req)
+}
+
+func TestGenerateRequestED25519LocalCSRManualCSRDisabled(t *testing.T) {
+	tpp := Connector{}
+	zoneConfig := getBaseZoneConfiguration()
+	zoneConfig.CustomAttributeValues[tppAttributeManualCSR] = "0"
+	req := newED25519Request(certificate.LocalGeneratedCSR)
+	err := tpp.GenerateRequest(zoneConfig, &req)
+	if err == nil {
+		t.Fatalf("Error expected, request should not be generated with Manual CSR set to 0")
+	}
+	if errors.Is(err, errED25519ServiceGeneratedKey) || strings.Contains(err.Error(), "Ed25519") {
+		t.Fatalf("expected the local generated CSR error, got the Ed25519 error: %s", err)
+	}
+	if !strings.Contains(err.Error(), "local generated CSR") {
+		t.Fatalf("expected the local generated CSR error, got: %s", err)
+	}
+}
+
+func TestGenerateRequestED25519UserProvidedCSR(t *testing.T) {
+	cases := []struct {
+		name       string
+		setKeyType bool
+	}{
+		{name: "key type Ed25519", setKeyType: true},
+		{name: "key type not set", setKeyType: false},
+	}
+	csr := newED25519CSR(t)
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			tpp := Connector{}
+			zoneConfig := getBaseZoneConfiguration()
+			req := newED25519Request(certificate.UserProvidedCSR)
+			if !c.setKeyType {
+				// as when the caller sets only the CSR and the CSR origin
+				req = newTestSubjectRequest()
+				req.CsrOrigin = certificate.UserProvidedCSR
+			}
+			if err := req.SetCSR(csr); err != nil {
+				t.Fatalf("failed to set CSR: %s", err)
+			}
+			err := tpp.GenerateRequest(zoneConfig, &req)
+			if err != nil {
+				t.Fatalf("Ed25519 user-provided CSR should be accepted: %s", err)
+			}
+			if !bytes.Equal(req.GetCSR(), csr) {
+				t.Fatalf("user-provided CSR should be unchanged")
+			}
+		})
+	}
+}
+
+func TestGenerateRequestED25519UserProvidedCSREmpty(t *testing.T) {
+	tpp := Connector{}
+	zoneConfig := getBaseZoneConfiguration()
+	req := newED25519Request(certificate.UserProvidedCSR)
+	err := tpp.GenerateRequest(zoneConfig, &req)
+	if err == nil {
+		t.Fatalf("Error expected, user-provided CSR is empty")
+	}
+	if !strings.Contains(err.Error(), "CSR was supposed to be provided by user, but it's empty") {
+		t.Fatalf("expected the empty CSR error, got: %s", err)
+	}
+}
+
+func TestGenerateRequestED25519ServiceGenerated(t *testing.T) {
+	// no base URL and no zone configuration: any attempt to read the zone or call the server would fail with a
+	// different error, so getting the Ed25519 error shows the request is refused before anything is sent
+	tpp := Connector{}
+	req := newED25519Request(certificate.ServiceGeneratedCSR)
+	err := tpp.GenerateRequest(nil, &req)
+	if err == nil {
+		t.Fatalf("Error expected, Ed25519 keys generated by the server are not supported yet")
+	}
+	if !errors.Is(err, errED25519ServiceGeneratedKey) {
+		t.Fatalf("expected the Ed25519 server-generated key error, got: %s", err)
+	}
+	msg := err.Error()
+	for _, want := range []string{
+		"vcert does not yet support Ed25519 keys generated by CyberArk Certificate Manager, Self-Hosted",
+		"generate the key locally or provide a CSR",
+	} {
+		if !strings.Contains(msg, want) {
+			t.Fatalf("error should contain %q, got: %s", want, msg)
+		}
+	}
+	if strings.Contains(msg, "is not for") {
+		t.Fatalf("error should not say that CyberArk Certificate Manager, Self-Hosted does not support Ed25519: %s", msg)
+	}
+	if len(req.GetCSR()) != 0 || req.PrivateKey != nil {
+		t.Fatalf("no key or CSR should be generated for a refused request")
 	}
 }
 
