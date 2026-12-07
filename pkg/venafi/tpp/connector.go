@@ -726,6 +726,10 @@ func (c *Connector) proccessLocation(req *certificate.Request) error {
 // RequestCertificate submits the CSR to CyberArk Certificate Manager, Self-Hosted returning the DN of the requested
 // Certificate.
 func (c *Connector) RequestCertificate(req *certificate.Request) (requestID string, err error) {
+	// mirrors GenerateRequest, and runs before the location handling so that nothing is sent for a refused request
+	if req.KeyType == certificate.KeyTypeED25519 && req.CsrOrigin == certificate.ServiceGeneratedCSR {
+		return "", errED25519ServiceGeneratedKey
+	}
 	if req.Location != nil {
 		err = c.proccessLocation(req)
 		if err != nil {
