@@ -27,6 +27,7 @@ import (
 	"net/mail"
 	neturl "net/url"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -645,12 +646,7 @@ func (c *Connector) prepareRequest(req *certificate.Request, zone string) (tppRe
 			log.Printf("Warning: could not read zone configuration: %v", err)
 		}
 
-		if zoneConfig != nil && zoneConfig.KeyConfiguration != nil && len(zoneConfig.KeyConfiguration.KeySizes) > 0 && req.KeyLength < zoneConfig.KeyConfiguration.KeySizes[0] {
-			tppReq.KeyBitSize = zoneConfig.KeyConfiguration.KeySizes[0]
-		} else {
-			tppReq.KeyBitSize = req.KeyLength
-		}
-
+		tppReq.KeyBitSize = rsaKeyBitSize(req.KeyLength, zoneConfig)
 		tppReq.KeyAlgorithm = "RSA"
 	case certificate.KeyTypeECDSA:
 		tppReq.KeyAlgorithm = "ECC"
@@ -677,6 +673,40 @@ func (c *Connector) prepareRequest(req *certificate.Request, zone string) (tppRe
 	}
 
 	return tppReq, err
+}
+
+// rsaKeyBitSize returns the RSA key size to send for a request. An explicit size is sent as asked unless it is smaller
+// than the zone's recommended size and either below 2048 or not allowed by the zone's policy, as on a folder that
+// locks the key size; then the recommended size is sent. A request with no size gets the recommended size, or no size
+// when the zone recommends none, so that the server applies the folder's default.
+func rsaKeyBitSize(requested int, zoneConfig *endpoint.ZoneConfiguration) int {
+	if zoneConfig == nil || zoneConfig.KeyConfiguration == nil || len(zoneConfig.KeyConfiguration.KeySizes) == 0 {
+		return requested
+	}
+	recommended := zoneConfig.KeyConfiguration.KeySizes[0]
+	if requested >= recommended {
+		return requested
+	}
+	if requested < certificate.DefaultRSAlength || !rsaKeySizeAllowed(requested, zoneConfig.Policy) {
+		return recommended
+	}
+	return requested
+}
+
+// rsaKeySizeAllowed reports whether a policy allows an RSA key of the given size. A policy that lists no RSA key sizes
+// places no limit on them.
+func rsaKeySizeAllowed(size int, p endpoint.Policy) bool {
+	limited := false
+	for _, akc := range p.AllowedKeyConfigurations {
+		if akc.KeyType != certificate.KeyTypeRSA || len(akc.KeySizes) == 0 {
+			continue
+		}
+		limited = true
+		if slices.Contains(akc.KeySizes, size) {
+			return true
+		}
+	}
+	return !limited
 }
 
 func (c *Connector) proccessLocation(req *certificate.Request) error {

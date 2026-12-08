@@ -56,6 +56,7 @@ func EnrollCertificate(config domain.Config, request domain.PlaybookRequest) (*c
 	}
 	zap.L().Debug("successfully read zone config", zap.String("zone", request.Zone))
 
+	setDefaultRSAKeySize(&vRequest, zoneCfg, config.Connection.GetConnectorType())
 	err = client.GenerateRequest(zoneCfg, &vRequest)
 	if err != nil {
 		return nil, nil, err

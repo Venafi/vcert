@@ -167,7 +167,7 @@ var (
 		Name:        "key-size",
 		Usage:       "Use to specify a key size. For mldsa, use to specify the strength. Options include: 44 | 65 | 87",
 		Destination: &flags.keySize,
-		DefaultText: "2048",
+		DefaultText: "2048, or for enroll the zone's recommended size when larger",
 	}
 
 	flagFriendlyName = &cli.StringFlag{

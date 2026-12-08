@@ -1,4 +1,5 @@
 ## Unreleased
+- An explicitly requested RSA key size (`--key-size`, the playbook `keySize`, `certificate.Request.KeyLength`) is no longer raised to the zone's recommended size. A request with no size gets the same size as before (for `vcert enroll` and the playbook, the larger of 2048 and the zone's recommended size, or 2048 for a key that CyberArk Certificate Manager, SaaS or NGTS generates). A size the zone does not allow, such as one below a CyberArk Certificate Manager, Self-Hosted folder's locked key size, or a size below 2048 is still raised to the recommended size.
 - Cloud provider and cloud keystore management for CyberArk Certificate Manager, SaaS and Palo Alto Networks Next-Gen Trust Security (NGTS):
   - `vcert cloudprovider create|get|list|update|delete|validate` for AWS, Azure and GCP cloud providers, and `vcert cloudkeystore create|get|list|update|delete|machine-identities` for ACM, Azure Key Vault and Google Certificate Manager keystores, including their discovery settings (schedule, expired and revoked certificates). `--discovery-schedule ""` removes the schedule.
   - CM SaaS requires an owning team (`--team`, a name or an ID); NGTS does not.

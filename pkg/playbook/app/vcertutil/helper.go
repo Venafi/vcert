@@ -29,6 +29,7 @@ import (
 	"go.uber.org/zap"
 
 	"github.com/Venafi/vcert/v5/pkg/certificate"
+	"github.com/Venafi/vcert/v5/pkg/endpoint"
 	"github.com/Venafi/vcert/v5/pkg/playbook/app/domain"
 	"github.com/Venafi/vcert/v5/pkg/util"
 )
@@ -82,13 +83,13 @@ func getURIs(uris []string) []*url.URL {
 	return urls
 }
 
+// setKeyType sets the key type and size of the request. An RSA key with no keySize is left without a size here; it is
+// set from the zone once the zone is read (setDefaultRSAKeySize). An unrecognised key type becomes RSA 2048.
 func setKeyType(request domain.PlaybookRequest, vcertRequest *certificate.Request) {
 	switch request.KeyType {
 	case certificate.KeyTypeRSA:
 		vcertRequest.KeyType = request.KeyType
-		if request.KeyLength <= 0 {
-			vcertRequest.KeyLength = DefaultRSALength
-		} else {
+		if request.KeyLength > 0 {
 			vcertRequest.KeyLength = request.KeyLength
 		}
 	case certificate.KeyTypeECDSA:
@@ -104,6 +105,26 @@ func setKeyType(request domain.PlaybookRequest, vcertRequest *certificate.Reques
 	default:
 		vcertRequest.KeyType = certificate.KeyTypeRSA
 		vcertRequest.KeyLength = DefaultRSALength
+	}
+}
+
+// setDefaultRSAKeySize sets the size of an RSA key the request names no size for to the larger of DefaultRSALength and
+// the zone's recommended RSA key size. It runs after the zone is read, so that an explicit keySize is kept as given. A
+// key the server generates gets this size only on CyberArk Certificate Manager, Self-Hosted; on the other platforms the
+// size is left unset, so that the connector sends DefaultRSALength.
+func setDefaultRSAKeySize(vcertRequest *certificate.Request, zoneConfig *endpoint.ZoneConfiguration, connectorType endpoint.ConnectorType) {
+	if vcertRequest.KeyType != certificate.KeyTypeRSA || vcertRequest.KeyLength != 0 || vcertRequest.CsrOrigin == certificate.UserProvidedCSR {
+		return
+	}
+	if vcertRequest.CsrOrigin == certificate.ServiceGeneratedCSR && connectorType != endpoint.ConnectorTypeTPP {
+		return
+	}
+	vcertRequest.KeyLength = DefaultRSALength
+	if zoneConfig == nil || zoneConfig.KeyConfiguration == nil {
+		return
+	}
+	if kc := zoneConfig.KeyConfiguration; kc.KeyType == certificate.KeyTypeRSA && len(kc.KeySizes) != 0 {
+		vcertRequest.KeyLength = max(vcertRequest.KeyLength, kc.KeySizes[0])
 	}
 }
 

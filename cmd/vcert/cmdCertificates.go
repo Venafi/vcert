@@ -166,6 +166,7 @@ func doCommandEnroll1(c *cli.Context) error {
 	}
 	logf("Successfully read zone configuration for %s", flags.zone)
 	req = fillCertificateRequest(req, &flags)
+	setDefaultRSAKeySize(req, zoneConfig, cfg.ConnectorType)
 	err = connector.GenerateRequest(zoneConfig, req)
 	if err != nil {
 		return err

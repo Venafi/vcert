@@ -67,13 +67,14 @@ func TestUpdateRequestSubject(t *testing.T) {
 		t.Fatalf("2 getRequestKeySize did not return the expected value of %d -- Actual value %d", 2048, ks)
 	}
 
+	// an explicit key size the zone allows is kept, even below the recommended size
 	z.KeyConfiguration = &AllowedKeyConfiguration{KeyType: certificate.KeyTypeRSA, KeySizes: []int{4096}}
 	req.KeyType = certificate.KeyTypeRSA
 	req.KeyLength = 2048
 	z.UpdateCertificateRequest(&req)
 	ks = req.KeyLength
-	if ks != 4096 {
-		t.Fatalf("3 getRequestKeySize did not return the expected value of 4096 -- Actual value %d", ks)
+	if ks != 2048 {
+		t.Fatalf("3 getRequestKeySize did not return the expected value of 2048 -- Actual value %d", ks)
 	}
 
 	req.KeyLength = 0
@@ -113,6 +114,95 @@ func TestUpdateRequestSubjectMostlyEmpty(t *testing.T) {
 	}
 	if req.SignatureAlgorithm != x509.SHA512WithRSA {
 		t.Fatalf("Updated request did not contain the expected Signagure Algorithm: %v -- Actual: %v", x509.SHA512WithRSA, req.SignatureAlgorithm)
+	}
+}
+
+func TestUpdateCertificateRequestKeepsExplicitRSAKeySize(t *testing.T) {
+	cases := []struct {
+		name        string
+		requested   int
+		recommended int
+		allowed     []AllowedKeyConfiguration
+		want        int
+	}{
+		{
+			name:        "allowed size below the recommended size is kept",
+			requested:   2048,
+			recommended: 4096,
+			allowed:     []AllowedKeyConfiguration{{KeyType: certificate.KeyTypeRSA, KeySizes: []int{2048, 4096}}},
+			want:        2048,
+		},
+		{
+			name:        "size below a locked key size is raised to the recommended size",
+			requested:   2048,
+			recommended: 4096,
+			allowed:     []AllowedKeyConfiguration{{KeyType: certificate.KeyTypeRSA, KeySizes: []int{4096, 8192}}},
+			want:        4096,
+		},
+		{
+			name:        "size above the recommended size is kept",
+			requested:   4096,
+			recommended: 2048,
+			allowed:     []AllowedKeyConfiguration{{KeyType: certificate.KeyTypeRSA, KeySizes: []int{2048, 4096}}},
+			want:        4096,
+		},
+		{
+			name:        "size is kept when the policy lists no RSA key sizes",
+			requested:   2048,
+			recommended: 4096,
+			allowed:     []AllowedKeyConfiguration{{KeyType: certificate.KeyTypeECDSA, KeyCurves: []certificate.EllipticCurve{certificate.EllipticCurveP256}}},
+			want:        2048,
+		},
+		{
+			name:        "size below 2048 is raised to the recommended size even when allowed",
+			requested:   1024,
+			recommended: 2048,
+			allowed:     []AllowedKeyConfiguration{{KeyType: certificate.KeyTypeRSA, KeySizes: certificate.AllSupportedKeySizes()}},
+			want:        2048,
+		},
+		{
+			name:        "size below 2048 is raised when the policy lists no RSA key sizes",
+			requested:   1024,
+			recommended: 2048,
+			allowed:     []AllowedKeyConfiguration{{KeyType: certificate.KeyTypeECDSA, KeyCurves: []certificate.EllipticCurve{certificate.EllipticCurveP256}}},
+			want:        2048,
+		},
+		{
+			name:        "size below 2048 equal to the recommended size is kept",
+			requested:   1024,
+			recommended: 1024,
+			allowed:     []AllowedKeyConfiguration{{KeyType: certificate.KeyTypeRSA, KeySizes: certificate.AllSupportedKeySizes()}},
+			want:        1024,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			z := getBaseZoneConfiguration()
+			z.AllowedKeyConfigurations = tc.allowed
+			z.KeyConfiguration = &AllowedKeyConfiguration{KeyType: certificate.KeyTypeRSA, KeySizes: []int{tc.recommended}}
+			req := certificate.Request{KeyType: certificate.KeyTypeRSA, KeyLength: tc.requested}
+
+			z.UpdateCertificateRequest(&req)
+
+			if req.KeyLength != tc.want {
+				t.Fatalf("expected key length %d, got %d", tc.want, req.KeyLength)
+			}
+		})
+	}
+}
+
+func TestUpdateCertificateRequestRSAKeySizeFromZone(t *testing.T) {
+	for _, recommended := range []int{3072, 1024} {
+		z := getBaseZoneConfiguration()
+		z.AllowedKeyConfigurations = []AllowedKeyConfiguration{{KeyType: certificate.KeyTypeRSA, KeySizes: certificate.AllSupportedKeySizes()}}
+		z.KeyConfiguration = &AllowedKeyConfiguration{KeyType: certificate.KeyTypeRSA, KeySizes: []int{recommended}}
+		req := certificate.Request{KeyType: certificate.KeyTypeRSA}
+
+		z.UpdateCertificateRequest(&req)
+
+		if req.KeyLength != recommended {
+			t.Fatalf("expected the recommended key length %d for a request with no size, got %d", recommended, req.KeyLength)
+		}
 	}
 }
 
