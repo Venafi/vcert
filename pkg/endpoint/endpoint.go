@@ -600,12 +600,16 @@ func (z *ZoneConfiguration) UpdateCertificateRequest(request *certificate.Reques
 			recommendedKeySizes := z.KeyConfiguration.KeySizes
 			if len(recommendedKeySizes) != 0 && request.KeyLength == 0 {
 				request.KeyLength = recommendedKeySizes[0]
-				log.Println("Key length not specified. Using the recommended minimum from the issuing template", request.KeyLength, recommendedKeySizes[0])
+				log.Println("Key length not specified. Using the recommended size from the issuing template", request.KeyLength)
 			}
 
+			// an explicit key size smaller than the recommended size is kept unless it is below 2048 or the zone
+			// does not allow it, as on a folder that locks the key size; then it is raised to the recommended size
 			if len(recommendedKeySizes) != 0 && request.KeyLength < recommendedKeySizes[0] {
-				log.Printf("Adjusting key length from %d to %d based the issuing template recommended settings", request.KeyLength, recommendedKeySizes[0])
-				request.KeyLength = recommendedKeySizes[0]
+				if reason := rsaKeySizeRaiseReason(request.KeyLength, z.Policy); reason != "" {
+					log.Printf("Adjusting key length from %d to %d: %s", request.KeyLength, recommendedKeySizes[0], reason)
+					request.KeyLength = recommendedKeySizes[0]
+				}
 			}
 		}
 		if request.KeyType == certificate.KeyTypeECDSA {
@@ -622,6 +626,34 @@ func (z *ZoneConfiguration) UpdateCertificateRequest(request *certificate.Reques
 			request.KeyLength = 2048
 		}
 	}
+}
+
+// rsaKeySizeRaiseReason says why an explicit RSA key size smaller than the zone's recommended size has to be raised to
+// it: it is below 2048, or the zone's policy does not allow it. It returns "" when the size can be kept.
+func rsaKeySizeRaiseReason(size int, p Policy) string {
+	if size < certificate.DefaultRSAlength {
+		return fmt.Sprintf("%d is below %d", size, certificate.DefaultRSAlength)
+	}
+	if !rsaKeySizeAllowed(size, p) {
+		return fmt.Sprintf("the zone does not allow %d", size)
+	}
+	return ""
+}
+
+// rsaKeySizeAllowed reports whether a policy allows an RSA key of the given size. A policy that lists no RSA key sizes
+// places no limit on them.
+func rsaKeySizeAllowed(size int, p Policy) bool {
+	limited := false
+	for _, akc := range p.AllowedKeyConfigurations {
+		if akc.KeyType != certificate.KeyTypeRSA || len(akc.KeySizes) == 0 {
+			continue
+		}
+		limited = true
+		if slices.Contains(akc.KeySizes, size) {
+			return true
+		}
+	}
+	return !limited
 }
 
 func getPrimaryNetAddr() string {

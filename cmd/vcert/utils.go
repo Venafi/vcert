@@ -676,7 +676,8 @@ func cleanEmptyStringPointer(s string) *string {
 	return &s
 }
 
-// setKeySize sets --key-size as the strength of an ML-DSA key, or as the size of any other key, which defaults to 2048
+// setKeySize sets --key-size as the strength of an ML-DSA key, or as the size of any other key. Without --key-size the
+// key size is left as it is: enroll sets it from the zone (setDefaultRSAKeySize), and renew and gencsr default to 2048.
 func setKeySize(req *certificate.Request, keySize int) {
 	if req.KeyType == certificate.KeyTypeMLDSA {
 		req.KeyStrength = keySize
@@ -684,7 +685,25 @@ func setKeySize(req *certificate.Request, keySize int) {
 	}
 	if keySize > 0 {
 		req.KeyLength = keySize
-	} else if req.KeyLength == 0 {
-		req.KeyLength = 2048
+	}
+}
+
+// setDefaultRSAKeySize sets the size of an RSA key the request names no size for to the larger of 2048 and the zone's
+// recommended RSA key size. It runs after the zone is read, so that an explicit --key-size is kept as given. A key the
+// server generates gets this size only on CyberArk Certificate Manager, Self-Hosted; on the other platforms the size is
+// left unset, so that the connector sends 2048.
+func setDefaultRSAKeySize(req *certificate.Request, zoneConfig *endpoint.ZoneConfiguration, connectorType endpoint.ConnectorType) {
+	if req.KeyType != certificate.KeyTypeRSA || req.KeyLength != 0 || req.CsrOrigin == certificate.UserProvidedCSR {
+		return
+	}
+	if req.CsrOrigin == certificate.ServiceGeneratedCSR && connectorType != endpoint.ConnectorTypeTPP {
+		return
+	}
+	req.KeyLength = certificate.DefaultRSAlength
+	if zoneConfig == nil || zoneConfig.KeyConfiguration == nil {
+		return
+	}
+	if kc := zoneConfig.KeyConfiguration; kc.KeyType == certificate.KeyTypeRSA && len(kc.KeySizes) != 0 {
+		req.KeyLength = max(req.KeyLength, kc.KeySizes[0])
 	}
 }

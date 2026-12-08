@@ -94,7 +94,8 @@ func TestSetKeySize(t *testing.T) {
 	require.Equal(t, 3072, req.KeyLength)
 	require.Zero(t, req.KeyStrength)
 
+	// without --key-size the size is left unset, so that enroll can set it from the zone
 	req = &certificate.Request{KeyType: certificate.KeyTypeRSA}
 	setKeySize(req, 0)
-	require.Equal(t, 2048, req.KeyLength)
+	require.Zero(t, req.KeyLength)
 }
