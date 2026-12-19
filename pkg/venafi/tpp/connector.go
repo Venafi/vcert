@@ -41,15 +41,91 @@ import (
 
 // Connector contains the base data needed to communicate with a CyberArk Certificate Manager, Self-Hosted Server
 type Connector struct {
-	baseURL     string
-	apiKey      string
-	accessToken string
-	verbose     bool
-	Identity    identity
-	trust       *x509.CertPool
-	zone        string
-	client      *http.Client
-	userAgent   string
+	baseURL       string
+	apiKey        string
+	accessToken   string
+	verbose       bool
+	Identity      identity
+	trust         *x509.CertPool
+	zone          string
+	client        *http.Client
+	userAgent     string
+	customHeaders map[string]string
+}
+
+// reservedHeaders are the request headers this Connector manages itself.
+// Letting a custom header replace them would silently break authentication or
+// request framing, so SetCustomHeaders rejects them (names are compared in
+// canonical form, i.e. case-insensitively).
+var reservedHeaders = map[string]string{
+	"Authorization":     "set from the access token",
+	"X-Venafi-Api-Key":  "set from the API key",
+	"Content-Type":      "always application/json",
+	"Cache-Control":     "always no-cache",
+	"User-Agent":        "configure it with Config.UserAgent instead",
+	"Host":              "derived from the URL and ignored by the Go HTTP client",
+	"Content-Length":    "set by the HTTP client",
+	"Transfer-Encoding": "set by the HTTP client",
+	"Connection":        "set by the HTTP client",
+}
+
+// SetCustomHeaders sets additional HTTP headers that will be sent with every
+// request made by this Connector (e.g. an API gateway key header such as
+// Gravitee's). Passing a nil or empty map disables custom header injection.
+//
+// Header names are matched case-insensitively. An error is returned, and
+// nothing is changed, if a name or value is not a valid HTTP header, if the
+// same header is given twice (differing only in case), or if the header is one
+// the Connector manages itself (see reservedHeaders).
+func (c *Connector) SetCustomHeaders(headers map[string]string) error {
+	validated := make(map[string]string, len(headers))
+	for name, value := range headers {
+		if !isHeaderToken(name) {
+			return fmt.Errorf("invalid custom header name %q", name)
+		}
+		if !isHeaderValue(value) {
+			return fmt.Errorf("invalid value for custom header %q: must not contain control characters", name)
+		}
+		canonical := http.CanonicalHeaderKey(name)
+		if reason, reserved := reservedHeaders[canonical]; reserved {
+			return fmt.Errorf("custom header %q cannot be used: it is managed by vcert (%s)", name, reason)
+		}
+		if _, dup := validated[canonical]; dup {
+			return fmt.Errorf("custom header %q is specified more than once", canonical)
+		}
+		validated[canonical] = value
+	}
+	if len(validated) == 0 {
+		validated = nil
+	}
+	c.customHeaders = validated
+	return nil
+}
+
+// isHeaderToken reports whether s is a valid HTTP header field name (an RFC 9110 token).
+func isHeaderToken(s string) bool {
+	if s == "" {
+		return false
+	}
+	for _, r := range s {
+		switch {
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9':
+		case strings.ContainsRune("!#$%&'*+-.^_`|~", r):
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+// isHeaderValue reports whether s is free of control characters (a tab is allowed).
+func isHeaderValue(s string) bool {
+	for _, r := range s {
+		if (r < 0x20 && r != '\t') || r == 0x7f {
+			return false
+		}
+	}
+	return true
 }
 
 func (c *Connector) IsCSRServiceGenerated(req *certificate.Request) (bool, error) {
@@ -75,21 +151,62 @@ func NewConnector(url string, zone string, verbose bool, trust *x509.CertPool) (
 	return &c, nil
 }
 
-// normalizeURL normalizes the base URL used to communicate with CyberArk Certificate Manager, Self-Hosted
+// baseUrlRegex validates a normalized CyberArk Certificate Manager, Self-Hosted base URL.
+//
+// The host portion still has to look like a real host[:port]. The path in
+// front of the mandatory "vedsdk/" (which normalizeURL strips) may
+// additionally contain any number of non-empty "/segment" path components, so
+// URLs routed through an API gateway or reverse proxy (e.g.
+// https://gateway.company.com/some/prefix/vedsdk/) are accepted, not just the
+// bare https://cmsh.company.com/vedsdk/ form. Path segments are
+// case-sensitive on most gateways, so upper-case letters are allowed there.
+//
+// A colon is deliberately not a valid path character here, and each segment
+// must be non-empty: without those two restrictions, a malformed scheme such
+// as "ftp://host/vedsdk/" would be swallowed as a fake host+path and
+// incorrectly accepted (see TestNormalizeURL's "ftp://wrongurlformat.com"
+// cases).
+var baseUrlRegex = regexp.MustCompile(`^https://[a-z\d]+[-a-z\d.]+[a-z\d](:\d+)?(/[-a-zA-Z\d._~%!$&'()*+,;=@]+)*/$`)
+
+// normalizeURL normalizes the base URL used to communicate with CyberArk Certificate Manager, Self-Hosted.
+//
+// The scheme is forced to https and the host is lower-cased, but the path is
+// kept exactly as given: gateway context paths (e.g. Gravitee's) are
+// case-sensitive, so "https://gw.example.com/CMSH/Prod/vedsdk/" must stay
+// "https://gw.example.com/CMSH/Prod/". Only the trailing "vedsdk/" itself is
+// matched case-insensitively, since that is CyberArk Certificate Manager,
+// Self-Hosted's own (case-insensitive) endpoint name and is re-added by the
+// connector on every request.
 func normalizeURL(url string) (normalizedURL string, err error) {
 
-	var baseUrlRegex = regexp.MustCompile(`^https://[a-z\d]+[-a-z\d.]+[a-z\d][:\d]*/$`)
+	modified := strings.TrimSpace(url)
+	if loc := schemeRegex.FindStringIndex(modified); loc != nil {
+		modified = modified[loc[1]:]
+	}
 
-	modified := util.NormalizeUrl(url)
-
-	modified = strings.TrimSuffix(modified, "vedsdk/")
+	host, path := modified, "/"
+	if i := strings.Index(modified, "/"); i >= 0 {
+		host, path = modified[:i], modified[i:]
+	}
+	if !strings.HasSuffix(path, "/") {
+		path += "/"
+	}
+	if len(path) >= len(vedsdkSuffix) && strings.EqualFold(path[len(path)-len(vedsdkSuffix):], vedsdkSuffix) {
+		path = path[:len(path)-len(vedsdkSuffix)]
+	}
+	modified = "https://" + strings.ToLower(host) + path
 
 	if loc := baseUrlRegex.FindStringIndex(modified); loc == nil {
-		return "", fmt.Errorf("The specified CyberArk Certificate Manager, Self-Hosted URL is invalid. %s\nExpected CyberArk Certificate Manager, Self-Hosted URL format 'https://cmsh.company.com/vedsdk/'", url)
+		return "", fmt.Errorf("The specified CyberArk Certificate Manager, Self-Hosted URL is invalid. %s\nExpected CyberArk Certificate Manager, Self-Hosted URL format 'https://cmsh.company.com/vedsdk/' (any path ending in /vedsdk/ is accepted)", url)
 	}
 
 	return modified, nil
 }
+
+// schemeRegex matches an http:// or https:// scheme, in any letter case.
+const vedsdkSuffix = "vedsdk/"
+
+var schemeRegex = regexp.MustCompile(`(?i)^https?://`)
 
 func (c *Connector) SetZone(z string) {
 	c.zone = z

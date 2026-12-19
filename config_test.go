@@ -17,6 +17,7 @@
 package vcert
 
 import (
+	"github.com/Venafi/vcert/v5/pkg/endpoint"
 	"io/ioutil"
 	"os"
 	"testing"
@@ -207,5 +208,91 @@ func TestLoadNgtsWorkspaceFromFile(t *testing.T) {
 
 	if cfg.Workspace != "1234567890" {
 		t.Fatalf("expected workspace to be %q, got %q", "1234567890", cfg.Workspace)
+	}
+}
+
+func loadConfigFromString(t *testing.T, content string) (Config, error) {
+	t.Helper()
+	tmpfile, err := os.CreateTemp("", "*.ini")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.Remove(tmpfile.Name())
+	if err = os.WriteFile(tmpfile.Name(), []byte(content), 0600); err != nil {
+		t.Fatal(err)
+	}
+	return LoadConfigFromFile(tmpfile.Name(), "")
+}
+
+func TestLoadTPPCustomHeadersFromFile(t *testing.T) {
+	cfg, err := loadConfigFromString(t, `
+url = https://gw.example.com/CMSH/Prod/vedsdk/
+access_token = tok
+header_X-API-Key-Contoso = abc,def
+header_X-Url = https://host:8443/x?a=b
+header_X-Quoted = "quoted, value"
+header_X-Backtick = `+"`back;tick # hash`"+`
+header_X_Underscore = u
+`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{
+		"X-API-Key-Contoso": "abc,def", // commas are kept
+		"X-Url":             "https://host:8443/x?a=b",
+		"X-Quoted":          "quoted, value",    // surrounding double quotes are stripped
+		"X-Backtick":        "back;tick # hash", // only backticks protect ; and #
+		"X_Underscore":      "u",
+	}
+	if len(cfg.CustomHeaders) != len(want) {
+		t.Fatalf("expected %v, got %v", want, cfg.CustomHeaders)
+	}
+	for k, v := range want {
+		if cfg.CustomHeaders[k] != v {
+			t.Errorf("header %q: expected %q, got %q", k, v, cfg.CustomHeaders[k])
+		}
+	}
+	if cfg.ConnectorType != endpoint.ConnectorTypeTPP {
+		t.Errorf("expected TPP connector, got %v", cfg.ConnectorType)
+	}
+}
+
+func TestLoadTPPWithoutCustomHeadersFromFile(t *testing.T) {
+	cfg, err := loadConfigFromString(t, "url = https://tpp.example.com\naccess_token = tok\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.CustomHeaders != nil {
+		t.Fatalf("expected no custom headers, got %v", cfg.CustomHeaders)
+	}
+}
+
+// An unquoted ; or # starts an INI comment (standard INI behaviour), so the value is cut there.
+// Double quotes do not help; only backticks do (see TestLoadTPPCustomHeadersFromFile). This test documents
+// why the docs tell users to wrap such values in backticks.
+func TestLoadTPPCustomHeaderUnquotedCommentChars(t *testing.T) {
+	cfg, err := loadConfigFromString(t, "url = https://tpp.example.com\naccess_token = tok\nheader_X-A = abc;def\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.CustomHeaders["X-A"] != "abc" {
+		t.Fatalf("expected the unquoted value to be cut at the comment character, got %q", cfg.CustomHeaders["X-A"])
+	}
+}
+
+func TestLoadCustomHeadersFromFileInvalid(t *testing.T) {
+	cases := map[string]string{
+		"empty header name":       "url = https://tpp.example.com\naccess_token = tok\nheader_ = x\n",
+		"cloud section":           "cloud_apikey = key\nheader_X-A = x\n",
+		"firefly section":         "url = https://ff.example.com\noauth_access_token = t\nheader_X-A = x\n",
+		"ngts section":            "url = https://ngts.example.com\nngts_access_token = t\nheader_X-A = x\n",
+		"header-like but unknown": "url = https://tpp.example.com\naccess_token = tok\nheaders = x\n",
+	}
+	for name, content := range cases {
+		t.Run(name, func(t *testing.T) {
+			if _, err := loadConfigFromString(t, content); err == nil {
+				t.Fatalf("expected an error for:\n%s", content)
+			}
+		})
 	}
 }

@@ -21,7 +21,10 @@ import (
 	"testing"
 
 	"github.com/Venafi/vcert/v5/pkg/venafi"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	"github.com/stretchr/testify/suite"
+	"gopkg.in/yaml.v3"
 
 	"github.com/Venafi/vcert/v5/pkg/endpoint"
 )
@@ -423,4 +426,20 @@ func (s *ConnectionSuite) TestConnection_IsValid() {
 			}
 		})
 	}
+}
+
+func TestConnectionCustomHeadersYAML(t *testing.T) {
+	var c Connection
+	err := yaml.Unmarshal([]byte(`
+platform: tpp
+url: https://gw.example.com/CMSH/Prod/vedsdk/
+customHeaders:
+  X-API-Key-Contoso: "abc,def"
+`), &c)
+	require.NoError(t, err)
+	assert.Equal(t, map[string]string{"X-API-Key-Contoso": "abc,def"}, c.CustomHeaders)
+
+	var none Connection
+	require.NoError(t, yaml.Unmarshal([]byte("platform: tpp\n"), &none))
+	assert.Empty(t, none.CustomHeaders)
 }

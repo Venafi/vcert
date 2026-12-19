@@ -23,6 +23,7 @@ import (
 	"os"
 	"os/user"
 	"path/filepath"
+	"strings"
 
 	"gopkg.in/ini.v1"
 
@@ -30,6 +31,11 @@ import (
 )
 
 const (
+	// customHeaderKeyPrefix marks a key of a TPP section as a custom HTTP header: the rest of the key
+	// is the header name and the value is the header value, e.g. "header_X-API-Key-Contoso = abcdefghi".
+	// Only supported for CyberArk Certificate Manager, Self-Hosted (TPP) sections.
+	customHeaderKeyPrefix = "header_"
+
 	//common keys
 	platformUrlKey = "url"
 	trustBundleKey = "trust_bundle"
@@ -85,6 +91,12 @@ type Config struct {
 	// If nil, the default is `vcert/v5`.
 	// Further reading: https://www.rfc-editor.org/rfc/rfc9110#field.user-agent
 	UserAgent *string
+	// CustomHeaders, when set, are added to every HTTP request made to the
+	// platform API. This is intended for API gateways/proxies (e.g. Gravitee)
+	// that require a static header such as an API key to route the request,
+	// on top of whatever the platform's own authentication uses.
+	// Only supported by the TPP connector today.
+	CustomHeaders map[string]string
 }
 
 // LoadConfigFromFile is deprecated. In the future will be rewritten.
@@ -143,6 +155,14 @@ func LoadConfigFromFile(path, section string) (cfg Config, err error) {
 		}
 		if m.has("cloud_zone") {
 			cfg.Zone = m["cloud_zone"]
+		}
+		for k, v := range m {
+			if isCustomHeaderKey(k) {
+				if cfg.CustomHeaders == nil {
+					cfg.CustomHeaders = make(map[string]string)
+				}
+				cfg.CustomHeaders[strings.TrimPrefix(k, customHeaderKeyPrefix)] = v
+			}
 		}
 	} else if m.has("cloud_apikey") {
 		connectorType = endpoint.ConnectorTypeCloud
@@ -226,6 +246,11 @@ func expand(path string) (string, error) {
 	return filepath.Join(usr.HomeDir, path[1:]), nil
 }
 
+// isCustomHeaderKey reports whether k is a "header_<Header-Name>" key.
+func isCustomHeaderKey(k string) bool {
+	return strings.HasPrefix(k, customHeaderKeyPrefix) && len(k) > len(customHeaderKeyPrefix)
+}
+
 type dict map[string]string
 
 func (d dict) has(key string) bool {
@@ -297,7 +322,7 @@ func validateSection(s *ini.Section) error {
 	if m.has("tpp_user") || m.has("access_token") || m.has("tpp_password") {
 		// looks like TPP config section
 		for k := range m {
-			if !TPPValidKeys.has(k) {
+			if !TPPValidKeys.has(k) && !isCustomHeaderKey(k) {
 				return fmt.Errorf("illegal key '%s' in TPP section %s", k, s.Name())
 			}
 		}
