@@ -69,19 +69,15 @@ func buildConfig(c *cli.Context, flags *commandFlags) (cfg vcert.Config, err err
 	}
 
 	// custom headers (e.g. an API gateway key) may be added/overridden by CLI flag
-	if len(flags.customHeaders.Value()) > 0 {
-		headers, err := parseCustomHeaders(flags.customHeaders.Value())
+	if len(flags.customHeaders) > 0 {
+		headers, err := parseCustomHeaders(flags.customHeaders)
 		if err != nil {
 			return cfg, err
 		}
 		if len(cfg.CustomHeaders) > 0 {
 			logf("Merging --header values into custom headers from configuration")
-			for name, value := range headers {
-				cfg.CustomHeaders[name] = value
-			}
-		} else {
-			cfg.CustomHeaders = headers
 		}
+		cfg.CustomHeaders = mergeCustomHeaders(cfg.CustomHeaders, headers)
 	}
 
 	// zone may be overridden by CLI flag
@@ -109,10 +105,31 @@ func buildConfig(c *cli.Context, flags *commandFlags) (cfg vcert.Config, err err
 	return cfg, nil
 }
 
+// mergeCustomHeaders returns base with override applied on top. Header names are case-insensitive,
+// so an override replaces a base entry that differs only in case instead of duplicating it.
+func mergeCustomHeaders(base, override map[string]string) map[string]string {
+	merged := make(map[string]string, len(base)+len(override))
+	for name, value := range base {
+		merged[name] = value
+	}
+	for name, value := range override {
+		for existing := range merged {
+			if strings.EqualFold(existing, name) {
+				delete(merged, existing)
+			}
+		}
+		merged[name] = value
+	}
+	return merged
+}
+
 // parseCustomHeaders turns repeated "Header-Name: value" --header flag values
 // into a header-name -> value map suitable for vcert.Config.CustomHeaders.
+// Only the first colon separates name from value, so values may contain colons
+// and commas. The same header given twice (names are case-insensitive) is an error.
 func parseCustomHeaders(values []string) (map[string]string, error) {
 	headers := make(map[string]string, len(values))
+	seen := make(map[string]struct{}, len(values))
 	for _, v := range values {
 		name, value, found := strings.Cut(v, ":")
 		name = strings.TrimSpace(name)
@@ -120,6 +137,11 @@ func parseCustomHeaders(values []string) (map[string]string, error) {
 		if !found || name == "" {
 			return nil, fmt.Errorf("invalid --header value %q: expected format \"Header-Name: value\"", v)
 		}
+		key := strings.ToLower(name)
+		if _, dup := seen[key]; dup {
+			return nil, fmt.Errorf("invalid --header value %q: header %q is specified more than once", v, name)
+		}
+		seen[key] = struct{}{}
 		headers[name] = value
 	}
 	return headers, nil

@@ -816,13 +816,18 @@ var (
 		Destination: &flags.tags,
 	}
 
-	flagCustomHeader = &cli.StringSliceFlag{
+	// A GenericFlag backed by stringSlice, rather than cli.StringSliceFlag, because the
+	// latter splits every value on commas, which would corrupt header values such as
+	// "Accept: a, b" or an API key containing a comma.
+	flagCustomHeader = &cli.GenericFlag{
 		Name: "header",
 		Usage: "CyberArk Certificate Manager, Self-Hosted only. Use to add a static HTTP header to every request sent to --url, " +
 			"such as an API key required by a gateway or proxy (e.g. Gravitee) sitting in front of the CyberArk Certificate Manager, Self-Hosted instance. " +
 			"Format is \"Header-Name: value\". May be repeated to send more than one header. " +
-			"Example: --header \"X-API-Key-Constoso: abcdefghi\"",
-		Destination: &flags.customHeaders,
+			"Values given here override headers of the same name loaded with --config (INI keys \"header_<Header-Name>\"). " +
+			"Headers that vcert sets itself (Authorization, X-Venafi-Api-Key, Content-Type, Cache-Control, User-Agent, Host) cannot be overridden. " +
+			"Example: --header \"X-API-Key-Contoso: abcdefghi\"",
+		Value: &flags.customHeaders,
 	}
 
 	flagNotags = &cli.BoolFlag{

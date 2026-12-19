@@ -70,7 +70,7 @@ type commandFlags struct {
 	csrFile              string
 	csrOption            string
 	customFields         []string
-	customHeaders        cli.StringSlice
+	customHeaders        stringSlice
 	distinguishedName    string
 	dnsSans              stringSlice
 	emailSans            rfc822NameSlice

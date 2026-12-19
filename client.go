@@ -108,9 +108,11 @@ func (cfg *Config) newClient(args []interface{}) (connector endpoint.Connector, 
 	// interface.
 	if len(cfg.CustomHeaders) > 0 {
 		if hs, ok := connector.(interface {
-			SetCustomHeaders(map[string]string)
+			SetCustomHeaders(map[string]string) error
 		}); ok {
-			hs.SetCustomHeaders(cfg.CustomHeaders)
+			if err = hs.SetCustomHeaders(cfg.CustomHeaders); err != nil {
+				return nil, fmt.Errorf("%w: %s", verror.UserDataError, err)
+			}
 		} else {
 			return nil, fmt.Errorf("%w: CustomHeaders is not supported by connector type %v", verror.UserDataError, cfg.ConnectorType)
 		}

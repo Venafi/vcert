@@ -2157,7 +2157,7 @@ func TestNormalizeURL(t *testing.T) {
 	if err != nil {
 		t.Fatalf("err is not nil, err: %s url: %s", err, url)
 	}
-	if !strings.EqualFold(modifiedURL, expectedGatewayURL) {
+	if modifiedURL != expectedGatewayURL {
 		t.Fatalf("Base URL did not match expected value. Expected: %s Actual: %s", expectedGatewayURL, modifiedURL)
 	}
 
@@ -2167,18 +2167,20 @@ func TestNormalizeURL(t *testing.T) {
 	if err != nil {
 		t.Fatalf("err is not nil, err: %s url: %s", err, url)
 	}
-	if !strings.EqualFold(modifiedURL, expectedGatewayURL) {
+	if modifiedURL != expectedGatewayURL {
 		t.Fatalf("Base URL did not match expected value. Expected: %s Actual: %s", expectedGatewayURL, modifiedURL)
 	}
 
+	// The host is lower-cased but the gateway path keeps its case: gateway routes are case-sensitive.
 	url = "https://Gateway.Company.com/Some/Prefix/VedSDK/"
 	modifiedURL = ""
 	modifiedURL, err = normalizeURL(url)
 	if err != nil {
 		t.Fatalf("err is not nil, err: %s url: %s", err, url)
 	}
-	if !strings.EqualFold(modifiedURL, expectedGatewayURL) {
-		t.Fatalf("Base URL did not match expected value. Expected: %s Actual: %s", expectedGatewayURL, modifiedURL)
+	expectedMixedCaseGatewayURL := "https://gateway.company.com/Some/Prefix/"
+	if modifiedURL != expectedMixedCaseGatewayURL {
+		t.Fatalf("Base URL did not match expected value. Expected: %s Actual: %s", expectedMixedCaseGatewayURL, modifiedURL)
 	}
 
 	expectedGatewayURLWithPort := "https://gateway.company.com:8443/some/prefix/"
@@ -2189,7 +2191,7 @@ func TestNormalizeURL(t *testing.T) {
 	if err != nil {
 		t.Fatalf("err is not nil, err: %s url: %s", err, url)
 	}
-	if !strings.EqualFold(modifiedURL, expectedGatewayURLWithPort) {
+	if modifiedURL != expectedGatewayURLWithPort {
 		t.Fatalf("Base URL did not match expected value. Expected: %s Actual: %s", expectedGatewayURLWithPort, modifiedURL)
 	}
 

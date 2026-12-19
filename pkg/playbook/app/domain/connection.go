@@ -37,7 +37,7 @@ type Connection struct {
 	// CustomHeaders are extra HTTP headers (e.g. an API gateway key such as
 	// Gravitee's) sent with every request to URL. Example:
 	//   customHeaders:
-	//     X-API-Key-Constoso: abcdefghi
+	//     X-API-Key-Contoso: abcdefghi
 	CustomHeaders map[string]string `yaml:"customHeaders,omitempty"`
 }
 

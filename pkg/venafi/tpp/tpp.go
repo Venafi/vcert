@@ -502,8 +502,8 @@ func (c *Connector) request(method string, resource urlResource, data interface{
 	r.Header.Add("cache-control", "no-cache")
 
 	// Inject any extra headers configured for this Connector (e.g. an API
-	// gateway key header such as Gravitee's X-API-Key-*). These are added
-	// last so they can override the defaults above if a name collides.
+	// gateway key header such as Gravitee's X-API-Key-*). SetCustomHeaders has
+	// already rejected names that collide with the headers set above.
 	for name, value := range c.customHeaders {
 		r.Header.Set(name, value)
 	}
