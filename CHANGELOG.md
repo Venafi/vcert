@@ -1,4 +1,5 @@
 ## Unreleased
+- Read the ML-DSA algorithms of a PKIX parameter set policy (CyberArk Certificate Manager, Self-Hosted 25.1 and later) into the zone policy and default key. Previously a folder that allows only ML-DSA was reported as allowing every key type, with an ECDSA default.
 
 ## 5.15.0 (December 9th, 2026)
 - Build with Go 1.27.4 (`go 1.27.4` in `go.mod`), which fixes GO-2026-6859 in `net/http`, reachable from the NGTS connector. Modules that use VCert v5.15.0 need Go 1.27.4 or later.

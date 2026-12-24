@@ -880,6 +880,9 @@ func allowedKeyConfigurationsFromPkixParameterSet(oids []string) ([]endpoint.All
 		}
 		configs = append(configs, endpoint.AllowedKeyConfiguration{KeyType: certificate.KeyTypeECDSA, KeyCurves: curves})
 	}
+	if len(decoded.MLDSAKeyStrengths) > 0 {
+		configs = append(configs, endpoint.AllowedKeyConfiguration{KeyType: certificate.KeyTypeMLDSA, KeySizes: decoded.MLDSAKeyStrengths})
+	}
 	return configs, nil
 }
 
@@ -901,10 +904,15 @@ func (sp serverPolicy) toZoneConfig(zc *endpoint.ZoneConfiguration) error {
 			return fmt.Errorf("tpp: %w", err)
 		}
 		_, algorithm := decoded.Default(sp.KeyPair.DefaultPkixParameterSet.Value)
-		if algorithm.KeyType == "RSA" {
+		switch algorithm.KeyType {
+		case "RSA":
 			key.KeyType = certificate.KeyTypeRSA
 			key.KeySizes = []int{algorithm.KeySize}
-		} else {
+		case policy.KeyTypeMLDSA:
+			// the ML-DSA strength (44, 65 or 87) is carried as the key size
+			key.KeyType = certificate.KeyTypeMLDSA
+			key.KeySizes = []int{algorithm.KeySize}
+		default:
 			curve := certificate.EllipticCurveNotSet
 			if err := curve.Set(algorithm.Curve); err != nil {
 				return fmt.Errorf("tpp: policy allows the elliptic curve %q, which vcert does not support: %w", algorithm.Curve, err)
