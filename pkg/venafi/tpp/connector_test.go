@@ -2428,6 +2428,32 @@ func TestPrepareRequest(t *testing.T) {
 	})
 }
 
+// TestPrepareRequestRSAInMLDSAZone checks that the ML-DSA strength of the zone default is not sent as an RSA key size.
+func TestPrepareRequestRSAInMLDSAZone(t *testing.T) {
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = fmt.Fprint(w, `{"Policy":{"KeyPair":{"PkixParameterSet":{"Locked":true,"Values":["1.3.6.1.4.1.28783.10.4.65","1.3.6.1.4.1.28783.10.1.1.4096"]}}}}`)
+	}))
+	t.Cleanup(server.Close)
+	ca := x509.NewCertPool()
+	ca.AddCert(server.Certificate())
+	tpp, err := NewConnector(server.URL, "zone", false, ca)
+	require.NoError(t, err)
+
+	zoneConfig, err := tpp.ReadZoneConfiguration()
+	require.NoError(t, err)
+	require.Equal(t, &endpoint.AllowedKeyConfiguration{KeyType: certificate.KeyTypeMLDSA, KeySizes: []int{65}}, zoneConfig.KeyConfiguration)
+
+	req := certificate.Request{
+		Subject:   pkix.Name{CommonName: "vcert.test.vfidev.com"},
+		KeyType:   certificate.KeyTypeRSA,
+		CsrOrigin: certificate.ServiceGeneratedCSR,
+	}
+	tppReq, err := tpp.prepareRequest(&req, tpp.zone)
+	require.NoError(t, err)
+	require.Equal(t, "RSA", tppReq.KeyAlgorithm)
+	require.Zero(t, tppReq.KeyBitSize)
+}
+
 func TestOmitSans(t *testing.T) {
 	tpp, err := getTestConnector(ctx.TPPurl, ctx.TPPZone)
 	if err != nil {

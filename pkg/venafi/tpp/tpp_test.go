@@ -680,6 +680,54 @@ func TestConvertServerPolicyToInternalPolicy_PkixParameterSet(t *testing.T) {
 		}
 	})
 
+	t.Run("only ML-DSA allowed", func(t *testing.T) {
+		sp := newServerPolicy(true, []string{
+			"1.3.6.1.4.1.28783.10.4.65",
+			"1.3.6.1.4.1.28783.10.4.87",
+		})
+		p, err := sp.toPolicy()
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		// an empty list here would mean that the folder allows every key
+		if len(p.AllowedKeyConfigurations) != 1 {
+			t.Fatalf("expected 1 configuration, got %d", len(p.AllowedKeyConfigurations))
+		}
+		k := p.AllowedKeyConfigurations[0]
+		if k.KeyType != certificate.KeyTypeMLDSA {
+			t.Fatalf("expected ML-DSA, got %v", k.KeyType)
+		}
+		if len(k.KeySizes) != 2 || k.KeySizes[0] != 65 || k.KeySizes[1] != 87 {
+			t.Fatalf("expected [65 87], got %v", k.KeySizes)
+		}
+
+		rsaReq := certificate.Request{KeyType: certificate.KeyTypeRSA, KeyLength: 2048}
+		rsaReq.Subject.CommonName = "vcert.test.vfidev.com"
+		if err := p.ValidateCertificateRequest(&rsaReq); err == nil || !strings.Contains(err.Error(), "allowed Key Types and Sizes") {
+			t.Fatalf("expected an ML-DSA-only policy to reject the key type of an RSA request, got: %v", err)
+		}
+	})
+
+	t.Run("mixed RSA and ML-DSA allowed", func(t *testing.T) {
+		sp := newServerPolicy(true, []string{
+			"1.3.6.1.4.1.28783.10.1.1.4096",
+			"1.3.6.1.4.1.28783.10.4.65",
+		})
+		p, err := sp.toPolicy()
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if len(p.AllowedKeyConfigurations) != 2 {
+			t.Fatalf("expected 2 configurations, got %d", len(p.AllowedKeyConfigurations))
+		}
+		if p.AllowedKeyConfigurations[0].KeyType != certificate.KeyTypeRSA || len(p.AllowedKeyConfigurations[0].KeySizes) != 1 || p.AllowedKeyConfigurations[0].KeySizes[0] != 4096 {
+			t.Fatalf("unexpected RSA configuration: %+v", p.AllowedKeyConfigurations[0])
+		}
+		if p.AllowedKeyConfigurations[1].KeyType != certificate.KeyTypeMLDSA || len(p.AllowedKeyConfigurations[1].KeySizes) != 1 || p.AllowedKeyConfigurations[1].KeySizes[0] != 65 {
+			t.Fatalf("unexpected ML-DSA configuration: %+v", p.AllowedKeyConfigurations[1])
+		}
+	})
+
 	t.Run("not locked falls back to legacy fields", func(t *testing.T) {
 		sp := newServerPolicy(false, []string{"1.3.6.1.4.1.28783.10.1.1.4096"})
 		sp.KeyPair.KeyAlgorithm = policy.LockedAttribute{Locked: true, Value: "rsa"}
@@ -778,6 +826,26 @@ func TestToZoneConfigPkixParameterSet(t *testing.T) {
 		}
 		if len(zc.KeyConfiguration.KeyCurves) != 1 || zc.KeyConfiguration.KeyCurves[0] != certificate.EllipticCurveP384 {
 			t.Fatalf("expected [P384], got %v", zc.KeyConfiguration.KeyCurves)
+		}
+	})
+
+	t.Run("ML-DSA", func(t *testing.T) {
+		var sp serverPolicy
+		sp.KeyPair.PkixParameterSet.Locked = true
+		sp.KeyPair.PkixParameterSet.Value = []string{"1.3.6.1.4.1.28783.10.4.65"}
+
+		zc := endpoint.NewZoneConfiguration()
+		if err := sp.toZoneConfig(zc); err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if zc.KeyConfiguration == nil {
+			t.Fatal("expected a zone key configuration")
+		}
+		if zc.KeyConfiguration.KeyType != certificate.KeyTypeMLDSA {
+			t.Fatalf("expected ML-DSA, got %v", zc.KeyConfiguration.KeyType)
+		}
+		if len(zc.KeyConfiguration.KeySizes) != 1 || zc.KeyConfiguration.KeySizes[0] != 65 {
+			t.Fatalf("expected [65], got %v", zc.KeyConfiguration.KeySizes)
 		}
 	})
 

@@ -645,7 +645,8 @@ func (c *Connector) prepareRequest(req *certificate.Request, zone string) (tppRe
 			log.Printf("Warning: could not read zone configuration: %v", err)
 		}
 
-		if zoneConfig != nil && zoneConfig.KeyConfiguration != nil && len(zoneConfig.KeyConfiguration.KeySizes) > 0 && req.KeyLength < zoneConfig.KeyConfiguration.KeySizes[0] {
+		// only an RSA zone default holds RSA key sizes: an ML-DSA default holds ML-DSA strengths
+		if zoneConfig != nil && zoneConfig.KeyConfiguration != nil && zoneConfig.KeyConfiguration.KeyType == certificate.KeyTypeRSA && len(zoneConfig.KeyConfiguration.KeySizes) > 0 && req.KeyLength < zoneConfig.KeyConfiguration.KeySizes[0] {
 			tppReq.KeyBitSize = zoneConfig.KeyConfiguration.KeySizes[0]
 		} else {
 			tppReq.KeyBitSize = req.KeyLength
